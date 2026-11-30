@@ -139,6 +139,60 @@ class TestReverseStrandExtractionAndCoordinates:
         # Verify slice invariance
         assert reverse_complement(ref_seq[c.start : c.end]) == c.protospacer + c.pam
 
+    def test_reverse_target_at_exact_3_prime_boundary(self):
+        prefix = "ATATAT"  # 6 nt
+        pam_comp = "CCT"  # 3 nt -> reverse PAM "AGG"
+        protospacer_comp = "ACGTACGTACGTACGTACGT"  # 20 nt
+        ref_seq = prefix + pam_comp + protospacer_comp  # 29 nt
+
+        results = find_pam_candidates(ref_seq, sequence_id="rev_3p_end", strands="-")
+        assert len(results) == 1
+        c = results[0]
+        assert c.strand == "-"
+        assert c.coordinates == (6, 29)
+        assert c.start_position == 6
+        assert c.end_position == len(ref_seq)
+        assert c.pam == "AGG"
+        assert c.protospacer == reverse_complement(protospacer_comp)
+        assert reverse_complement(ref_seq[c.start : c.end]) == c.protospacer + c.pam
+
+    def test_reverse_19nt_incomplete_skipped_vs_20nt_included(self):
+        # 19 nt downstream of CCA -> incomplete protospacer window, must be skipped
+        incomplete_seq = "AT" + "CCA" + "T" * 19
+        assert find_pam_candidates(incomplete_seq, strands="-") == []
+
+        # 20 nt downstream of CCA -> complete window at (2, 25)
+        complete_seq = "AT" + "CCA" + "T" * 20
+        results = find_pam_candidates(complete_seq, sequence_id="rev_20nt", strands="-")
+        assert len(results) == 1
+        c = results[0]
+        assert c.strand == "-"
+        assert c.coordinates == (2, 25)
+        assert c.pam == "TGG"
+        assert c.protospacer == "A" * 20
+        assert reverse_complement(complete_seq[c.start : c.end]) == c.protospacer + c.pam
+
+    def test_multiple_overlapping_reverse_pams_ordered_coordinates(self):
+        # "CCCA" + 20 T's (24 nt) yields two overlapping reverse-strand PAMs:
+        # 1) ref[0:23]: PAM comp "CCC" -> PAM "GGG", protospacer comp "A" + "T"*19
+        # 2) ref[1:24]: PAM comp "CCA" -> PAM "TGG", protospacer comp "T"*20
+        ref_seq = "CCCA" + "T" * 20
+        results = find_pam_candidates(ref_seq, sequence_id="rev_overlap", strands="-")
+        assert len(results) == 2
+
+        c0, c1 = results
+        assert c0.strand == "-" and c1.strand == "-"
+        assert c0.coordinates == (0, 23)
+        assert c0.pam == "GGG"
+        assert c0.protospacer == "A" * 19 + "T"
+        assert reverse_complement(ref_seq[c0.start : c0.end]) == c0.protospacer + c0.pam
+
+        assert c1.coordinates == (1, 24)
+        assert c1.pam == "TGG"
+        assert c1.protospacer == "A" * 20
+        assert reverse_complement(ref_seq[c1.start : c1.end]) == c1.protospacer + c1.pam
+        assert c0.start < c1.start
+
 
 class TestIncompleteWindows:
     """Tests that PAMs with incomplete protospacer windows are skipped."""
