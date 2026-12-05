@@ -1,7 +1,5 @@
-# src/project/pipeline.py
 
 from pathlib import Path
-from types import SimpleNamespace
 
 from .parser import iter_fasta
 from .chunking import scan_chunked_sequence
@@ -28,7 +26,9 @@ def run_pipeline(
         raise ValueError("Guide RNA must be 20 nucleotides long.")
 
     if any(base not in "ACGT" for base in guide):
-        raise ValueError("Guide RNA must contain only A, C, G and T.")
+        raise ValueError(
+            "Guide RNA must contain only A, C, G and T."
+        )
 
     all_results = []
 
@@ -37,14 +37,14 @@ def run_pipeline(
 
         sequence = record.sequence
 
-        # Current PAM scanner supports only A, C, G and T
+        # 2. Validate sequence
         if any(base not in "ACGT" for base in sequence):
             raise ValueError(
                 f"Record '{record.id}' contains ambiguous bases. "
                 "The current PAM scanner supports only A, C, G and T."
             )
 
-        # 2. Split sequence and scan for NGG PAM sites
+        # 3. Chunk sequence and scan for NGG PAM sites
         candidates = scan_chunked_sequence(
             sequence_id=record.id,
             sequence=sequence,
@@ -52,26 +52,16 @@ def run_pipeline(
             overlap=overlap,
         )
 
-        # 3. Temporary adapter for the position attribute mismatch
-        # Candidate currently defines 'start', not 'position'.
-        compatible_candidates = [
-            SimpleNamespace(
-                **vars(candidate),
-                position=candidate.start,
-            )
-            for candidate in candidates
-        ]
-
         # 4. Align PAM candidates against the guide
         results = align_pam_candidates(
             guide=guide,
-            candidates=compatible_candidates,
+            candidates=candidates,
             max_mismatches=max_mismatches,
         )
 
         all_results.extend(results)
 
-    # 5. Return results sorted by mismatch count
+    # 5. Sort results by mismatch count
     return sorted(
         all_results,
         key=lambda result: (

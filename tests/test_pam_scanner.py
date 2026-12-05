@@ -1,7 +1,7 @@
 
 import pytest
 
-from project.pam_scanner import scan_pam, Candidate
+from src.project.pam_scanner import scan_pam, Candidate
 
 
 def test_forward_pam_detection():
@@ -52,4 +52,18 @@ def test_invalid_sequence():
 def test_empty_sequence():
     with pytest.raises(ValueError):
         scan_pam("test_sequence", "")
-    
+
+def test_candidate_position_property():
+    candidate = Candidate(
+        sequence_id="chr1",
+        start=100,
+        end=120,
+        strand="+",
+        protospacer="A" * 20,
+        pam="AGG",
+        pam_start=120,
+        pam_end=123,
+    )
+
+    assert candidate.position == 100
+    assert candidate.position == candidate.start

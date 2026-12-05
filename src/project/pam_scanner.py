@@ -1,4 +1,5 @@
 
+
 from dataclasses import dataclass
 
 
@@ -12,6 +13,12 @@ class Candidate:
     pam: str
     pam_start: int
     pam_end: int
+
+    @property
+    def position(self) -> int:
+        """Return the genomic starting position."""
+        return self.start
+
 
 
 def reverse_complement(sequence: str) -> str:

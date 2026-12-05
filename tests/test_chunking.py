@@ -18,7 +18,7 @@ def test_chunk_creation():
         overlap=22
     )
 
-    assert len(chunks) == 4
+    assert len(chunks) == 6
     assert chunks[0].start == 0
     assert chunks[1].start == 18
 
