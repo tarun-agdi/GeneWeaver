@@ -167,3 +167,47 @@ class TestValidationAndErrorHandling:
 
         with pytest.raises(ValueError, match="Sequence cannot be empty"):
             run_search(SAMPLE_GUIDE, "", backend="cpu")
+
+
+class TestAutomaticRankingIntegration:
+    """Tests verifying automatic ranking in run_search() and run_fasta_search()."""
+
+    def test_run_search_automatically_ranks_by_mismatches_and_score(self):
+        # Forward site at (0, 23) has 1 mismatch; reverse site at (27, 50) has 0 mismatches
+        seq = (
+            "TCGTACGTACGTACGTACGT" + "TGG"
+            + "ATAT"
+            + "CCA" + "ACGTACGTACGTACGTACGT"
+        )
+        out = run_search(guide=SAMPLE_GUIDE, sequence=seq, sequence_id="rank_seq", backend="cpu")
+        assert len(out.results) == 2
+        assert [r.mismatch_count for r in out.results] == [0, 1]
+        assert out.results[0].strand == "-"
+        assert out.results[1].strand == "+"
+
+    def test_run_search_sort_by_coordinate_preserves_coordinate_order(self):
+        seq = (
+            "TCGTACGTACGTACGTACGT" + "TGG"
+            + "ATAT"
+            + "CCA" + "ACGTACGTACGTACGTACGT"
+        )
+        out = run_search(
+            guide=SAMPLE_GUIDE,
+            sequence=seq,
+            sequence_id="coord_seq",
+            backend="cpu",
+            sort_by_coordinate=True,
+        )
+        assert [r.start for r in out.results] == [0, 27]
+
+    def test_run_fasta_search_automatically_ranks_across_records(self, tmp_path: Path):
+        fasta = tmp_path / "ranked.fasta"
+        fasta.write_text(
+            ">two_mm\n" + "TTGTACGTACGTACGTACGT" + "AGG\n"
+            ">zero_mm\n" + "ACGTACGTACGTACGTACGT" + "TGG\n"
+            ">one_mm\n" + "TCGTACGTACGTACGTACGT" + "CGG\n",
+            encoding="utf-8",
+        )
+        out = run_fasta_search(guide=SAMPLE_GUIDE, fasta_path=fasta, backend="cpu")
+        assert [r.sequence_id for r in out.results] == ["zero_mm", "one_mm", "two_mm"]
+        assert [r.mismatch_count for r in out.results] == [0, 1, 2]

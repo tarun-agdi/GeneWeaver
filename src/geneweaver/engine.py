@@ -10,9 +10,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Sequence, Tuple, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
 from geneweaver.alignment import DEFAULT_GUIDE_LENGTH, align_candidates_cpu, validate_guide_sequence
+from geneweaver.analysis import (
+    filter_candidates_by_mismatches,
+    rank_candidates,
+    validate_max_mismatches,
+)
 from geneweaver.gpu_alignment import align_candidates_gpu, is_cuda_available
 from geneweaver.models import CandidateResult
 from geneweaver.scanner import find_pam_candidates
@@ -88,6 +93,7 @@ def align_candidates(
     backend: str = "auto",
     batch_size: int = 1024,
     allow_cpu_fallback: bool = True,
+    max_mismatches: Optional[int] = None,
 ) -> SearchResult:
     """Align pre-extracted CandidateResult objects using the selected backend.
 
@@ -97,11 +103,13 @@ def align_candidates(
         backend: Execution backend ('cpu', 'gpu', or 'auto').
         batch_size: Batch size for GPU tensor scoring (default 1024).
         allow_cpu_fallback: Allow CPU fallback when 'gpu' is requested without CUDA.
+        max_mismatches: Optional non-negative mismatch filter threshold (None = no filter).
 
     Returns:
         ``SearchResult`` containing aligned candidates and transparent backend metadata.
     """
     norm_guide = validate_guide_sequence(guide, expected_length=DEFAULT_GUIDE_LENGTH)
+    threshold = validate_max_mismatches(max_mismatches)
     actual_backend, device, used_fallback = _resolve_backend(
         backend, allow_cpu_fallback=allow_cpu_fallback
     )
@@ -122,8 +130,10 @@ def align_candidates(
             expected_length=DEFAULT_GUIDE_LENGTH,
         )
 
+    filtered = filter_candidates_by_mismatches(aligned, max_mismatches=threshold)
+
     return SearchResult(
-        results=aligned,
+        results=filtered,
         requested_backend=backend.strip().lower(),
         actual_backend=actual_backend,
         device=device,
@@ -140,6 +150,7 @@ def run_search(
     sort_by_coordinate: bool = False,
     batch_size: int = 1024,
     allow_cpu_fallback: bool = True,
+    max_mismatches: Optional[int] = None,
 ) -> SearchResult:
     """Run end-to-end PAM scanning, protospacer extraction, and alignment.
 
@@ -152,11 +163,13 @@ def run_search(
         sort_by_coordinate: Sort candidates by reference start coordinate.
         batch_size: Batch size for GPU tensor scoring (default 1024).
         allow_cpu_fallback: Allow CPU fallback when 'gpu' is requested without CUDA.
+        max_mismatches: Optional non-negative mismatch filter threshold (None = no filter).
 
     Returns:
         ``SearchResult`` with aligned ``CandidateResult`` objects and backend info.
     """
     norm_guide = validate_guide_sequence(guide, expected_length=DEFAULT_GUIDE_LENGTH)
+    threshold = validate_max_mismatches(max_mismatches)
     actual_backend, device, used_fallback = _resolve_backend(
         backend, allow_cpu_fallback=allow_cpu_fallback
     )
@@ -185,8 +198,11 @@ def run_search(
             expected_length=DEFAULT_GUIDE_LENGTH,
         )
 
+    filtered = filter_candidates_by_mismatches(aligned, max_mismatches=threshold)
+    final_results = filtered if sort_by_coordinate else rank_candidates(filtered)
+
     return SearchResult(
-        results=aligned,
+        results=final_results,
         requested_backend=backend.strip().lower(),
         actual_backend=actual_backend,
         device=device,
@@ -202,6 +218,7 @@ def run_fasta_search(
     sort_by_coordinate: bool = False,
     batch_size: int = 1024,
     allow_cpu_fallback: bool = True,
+    max_mismatches: Optional[int] = None,
 ) -> SearchResult:
     """Run end-to-end PAM scanning and alignment across all records in a FASTA file.
 
@@ -213,11 +230,13 @@ def run_fasta_search(
         sort_by_coordinate: Sort candidates within each record by coordinate.
         batch_size: Batch size for GPU tensor scoring (default 1024).
         allow_cpu_fallback: Allow CPU fallback when 'gpu' is requested without CUDA.
+        max_mismatches: Optional non-negative mismatch filter threshold (None = no filter).
 
     Returns:
         ``SearchResult`` aggregating aligned candidates across all FASTA records.
     """
     norm_guide = validate_guide_sequence(guide, expected_length=DEFAULT_GUIDE_LENGTH)
+    threshold = validate_max_mismatches(max_mismatches)
     actual_backend, device, used_fallback = _resolve_backend(
         backend, allow_cpu_fallback=allow_cpu_fallback
     )
@@ -251,8 +270,11 @@ def run_fasta_search(
             expected_length=DEFAULT_GUIDE_LENGTH,
         )
 
+    filtered = filter_candidates_by_mismatches(aligned, max_mismatches=threshold)
+    final_results = filtered if sort_by_coordinate else rank_candidates(filtered)
+
     return SearchResult(
-        results=aligned,
+        results=final_results,
         requested_backend=backend.strip().lower(),
         actual_backend=actual_backend,
         device=device,
