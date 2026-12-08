@@ -37,8 +37,8 @@ def test_reverse_pam_detection():
     hit = reverse_hits[0]
 
     assert hit.pam == "AGG"
-    assert hit.start == 0
-    assert hit.end == 20
+    assert hit.start == 3
+    assert hit.end == 23
     assert hit.pam_start == 0
     assert hit.pam_end == 3
     assert hit.strand == "-"

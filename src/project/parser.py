@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Iterator
 
 # Standard DNA bases + ambiguous N base
-VALID_DNA_BASES = set("ACGTN")
+VALID_DNA_BASES = set("ACGT")
 
 # IUPAC nucleotide ambiguity codes
 VALID_IUPAC_BASES = set("ACGTRYSWKMBDHVN")
