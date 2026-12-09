@@ -1,117 +1,188 @@
 # GeneWeaver: GPU-Accelerated CRISPR Alignment Engine
 
-**GeneWeaver** is a Python-based bioinformatics prototype designed to search DNA sequences for potential CRISPR-Cas9 (SpCas9) target matches, compare candidate protospacers against a 20-nucleotide guide sequence, and evaluate CPU and GPU scoring performance.
+**GeneWeaver** is a Python-based bioinformatics application for searching reference DNA sequences (or FASTA files) for potential CRISPR-Cas9 (**SpCas9**, `NGG` PAM) target matches, comparing 20-nucleotide candidate protospacers against a user-provided guide RNA/DNA sequence, and evaluating CPU and GPU scoring performance.
 
 ---
 
-## Project Overview
+## 1. Problem Statement & Objectives
 
-GeneWeaver screens reference DNA sequences (or FASTA files) for SpCas9 `NGG` PAM sites across both forward (`+`) and reverse-complement (`-`) strands, extracts adjacent 20-nucleotide protospacer candidates with 0-based half-open reference coordinates, and computes fixed-length ungapped mismatch counts, mismatch positions, and alignment scores.
+Searching large DNA sequences for potential CRISPR-Cas9 target sites requires scanning both DNA strands for Protospacer Adjacent Motif (PAM) sites, extracting fixed-length candidate protospacers, and comparing each candidate against a 20-nt guide sequence. GeneWeaver provides:
 
-> **Note:** GeneWeaver computes a transparent ungapped sequence-comparison metric (`matches - mismatches`), **not** a biological cleavage-risk prediction. Bulge-aware alignment and alternative Cas enzymes/PAMs are outside the current baseline scope.
+- Validated DNA/RNA sequence ingestion and FASTA parsing.
+- Strand-aware SpCas9 (`NGG`) PAM detection and 20-nt protospacer extraction with exact 0-based half-open reference coordinates.
+- Deterministic CPU reference mismatch scoring and PyTorch batched GPU scoring with CPU fallback.
+- Candidate ranking, PAM-proximal mismatch analysis, configurable mismatch filtering, CSV/JSON export, repeatable benchmarking, and a Streamlit dashboard.
+
+> **Scope Disclaimer:** GeneWeaver computes a transparent ungapped sequence-comparison score (`matches - mismatches`), **not** a biological cleavage-risk prediction. Bulge-aware alignment and alternative Cas enzymes/PAMs are outside the current baseline scope.
 
 ---
 
-## Current Repository Structure
+## 2. Project Architecture & Technology Stack
+
+- **Language:** Python (`>=3.9`, tested on Python `3.13.5`)
+- **Core Libraries:** Python Standard Library, `numpy>=1.24.0`
+- **Optional GPU Backend:** PyTorch (`torch>=2.0.0`) for batched CUDA tensor comparison (with automatic CPU/NumPy fallback)
+- **Dashboard:** Streamlit (`streamlit>=1.30.0`)
+- **Testing:** Pytest (`pytest>=8.0.0`)
+
+```text
+User Input (20-nt Guide + DNA / FASTA)
+   │
+   ▼  sequence.py + alignment.py
+Validation & Normalization (A/C/G/T, RNA U -> T)
+   │
+   ▼  scanner.py
+Dual-Strand SpCas9 NGG PAM Scanning & 20-nt Extraction (+ / -)
+   │
+   ▼  engine.py (backend="cpu" | "gpu" | "auto")
+CPU Reference (alignment.py) OR PyTorch Batched Scorer (gpu_alignment.py)
+   │
+   ▼  analysis.py
+Mismatch Filtering (max_mismatches), Ranking & PAM-Proximal Positions
+   │
+   ├──► export.py (CSV / JSON)
+   ├──► performance.py / benchmark.py (Single-run & Median Benchmarks)
+   └──► app.py (Streamlit Dashboard & Charts)
+```
+
+---
+
+## 3. Folder Structure
 
 ```text
 GeneWeaver/
+├── app.py                              # Streamlit interactive dashboard & benchmark UI
+├── pyproject.toml                      # Package metadata, optional extras, pytest config
+├── requirements.txt                    # Runtime & dashboard dependencies
+├── README.md                           # Project documentation
 ├── data/
-│   └── sample.fasta                  # Synthetic multi-sequence test dataset
+│   └── sample.fasta                    # Synthetic multi-sequence test dataset
 ├── src/
 │   └── geneweaver/
-│       ├── __init__.py               # Package exports
-│       ├── models.py                 # CandidateResult dataclass & validation
-│       ├── sequence.py               # DNA/RNA validation, reverse complement, FASTA reader
-│       ├── scanner.py                # SpCas9 NGG PAM scanning & 20-nt extraction
-│       ├── alignment.py              # CPU reference ungapped mismatch scoring
-│       └── gpu_alignment.py          # PyTorch batched GPU scoring + CPU fallback
-├── tests/
-│   ├── test_models.py
-│   ├── test_sequence.py
-│   ├── test_forward_pam.py
-│   ├── test_protospacer_extraction.py
-│   ├── test_scanner.py
-│   ├── test_alignment.py
-│   └── test_gpu_alignment.py
-├── requirements.txt
-└── README.md
+│       ├── __init__.py                 # Package exports
+│       ├── models.py                   # CandidateResult dataclass & validation
+│       ├── sequence.py                 # DNA/RNA validation, reverse complement, FASTA reader
+│       ├── scanner.py                  # SpCas9 NGG PAM scanning & protospacer extraction
+│       ├── alignment.py                # CPU reference ungapped mismatch scoring
+│       ├── gpu_alignment.py            # PyTorch batched GPU scoring + CPU/NumPy fallback
+│       ├── engine.py                   # Unified CPU/GPU search interface (SearchResult)
+│       ├── analysis.py                 # Ranking, PAM-proximal positions, mismatch filtering
+│       ├── export.py                   # CSV and JSON serialization
+│       ├── performance.py              # Single-run wall-clock timing & throughput summary
+│       └── benchmark.py                # Repeatable CPU/GPU benchmark suite & JSON I/O
+└── tests/
+    ├── test_models.py
+    ├── test_sequence.py
+    ├── test_forward_pam.py
+    ├── test_protospacer_extraction.py
+    ├── test_scanner.py
+    ├── test_alignment.py
+    ├── test_gpu_alignment.py
+    ├── test_engine.py
+    ├── test_analysis.py
+    ├── test_edge_cases.py
+    ├── test_export.py
+    ├── test_dashboard.py
+    ├── test_performance.py
+    └── test_benchmark.py
 ```
 
 ---
 
-## Implemented Features
+## 4. Features & Methodology
 
-* **Data Contract (`models.py`):** Typed `CandidateResult` dataclass storing `sequence_id`, 0-based half-open `coordinates`, `strand` (`+`/`-`), `protospacer`, `pam`, `mismatch_count`, `mismatch_positions`, and `score`, with strict validation and `.to_dict()` serialization.
-* **Sequence Utilities (`sequence.py`):**
-  * `validate_dna_sequence()`: Normalizes case, converts RNA `U` $\rightarrow$ DNA `T`, and rejects non-canonical bases (`A`, `C`, `G`, `T` only).
-  * `reverse_complement()`: Computes 5' $\rightarrow$ 3' reverse complement.
-  * `read_fasta()`: Parses single- and multi-sequence, multiline FASTA files with validation.
-* **PAM Scanning & Extraction (`scanner.py`):**
-  * `find_pam_candidates()`: Scans both `+` and `-` strands for `NGG` PAMs, extracts adjacent 20-nt protospacers, skips incomplete boundary windows, and maps reverse-strand positions back to original reference coordinates.
-* **CPU Reference Scoring (`alignment.py`):**
-  * Fixed-length, ungapped position-by-position comparison (`+1` match, `-1` mismatch; `score = matches - mismatches`, range `20.0` to `-20.0`).
-  * Provides `align_protospacer_cpu()`, `align_candidates_cpu()`, `search_and_align_cpu()`, and `align_fasta_cpu()`.
-* **GPU Batched Scoring (`gpu_alignment.py`):**
-  * Batched PyTorch tensor comparison (`cand_tensor != guide_tensor`) targeting CUDA when available, with automatic CPU/NumPy fallback when CUDA or PyTorch is unavailable.
-  * Preserves the exact `CandidateResult` input/output contract and ordering as the CPU reference.
+### Sequence Processing & PAM Detection (`sequence.py`, `scanner.py`)
+- **Validation:** Uppercases sequences, converts RNA `U` $\rightarrow$ `T`, and rejects any characters outside `A`, `C`, `G`, `T`.
+- **FASTA Reading:** Streams single-sequence, multi-sequence, and multiline FASTA files while rejecting empty or malformed records.
+- **Dual-Strand `NGG` Scanning:** Scans forward (`+`) and reverse-complement (`-`) strands for 3-nt `NGG` PAM motifs, extracts the adjacent 20-nt protospacer, skips incomplete boundary windows (`< 20` upstream bases), and maps reverse-strand intervals `[j_start, j_end)` back to 0-based half-open reference coordinates (`[L - j_end, L - j_start)`).
 
----
+### CPU Alignment & Scoring (`alignment.py`)
+- Performs fixed-length, ungapped position-by-position comparison across all 20 positions (`0..19`).
+- **Scoring:** `+1` per match, `-1` per mismatch (`score = matches - mismatches`, range `20.0` down to `-20.0`).
+- Records `mismatch_count` and ascending 0-based `mismatch_positions` in new `CandidateResult` instances without mutating inputs.
 
-## GPU Feasibility Decision (`GASAL2-Py` vs. PyTorch)
+### GPU Backend & Feasibility Decision (`gpu_alignment.py`)
+- **GASAL2-Py Evaluation:** Tested `gasal2-py==1.0.1` on a Tesla T4 GPU in Google Colab; controlled tests returned incorrect constant scores (e.g. `Score: 8` on `"AAAA"` vs. `"TTTT"`). Per the project plan, `GASAL2-Py` was not adopted.
+- **PyTorch Fallback:** Implemented batched `torch.uint8` tensor comparison (`cand_tensor != guide_tensor`) on CUDA when available, with automatic CPU/NumPy fallback when CUDA or PyTorch is unavailable.
 
-1. **Evaluated `GASAL2-Py` (`1.0.1`) in Google Colab (Tesla T4 CUDA):**
-   * Controlled tests showed `GASAL2-Py` returning constant incorrect scores (e.g., `Score: 8` even when aligning `"AAAA"` vs. `"TTTT"` with `mismatch=-5`).
-2. **Selected Fallback — PyTorch Batched Tensor Scoring:**
-   * Per the project execution plan, `GASAL2-Py` was not adopted for the scoring backend.
-   * Implemented batched fixed-length ungapped mismatch scoring using PyTorch (`torch.uint8` tensors) in `src/geneweaver/gpu_alignment.py`, verified against the CPU reference on a Tesla T4 GPU in Google Colab.
+### Candidate Result, Ranking & Filtering (`models.py`, `analysis.py`)
+- **`CandidateResult` Fields:** `sequence_id`, `coordinates` `(start, end)`, `strand` (`+`/`-`), `protospacer`, `pam`, `mismatch_count`, `mismatch_positions`, and `score`.
+- **Ranking:** Sorts deterministically by `mismatch_count` ascending, then `score` descending, then `(sequence_id, start, end, strand, protospacer, pam)`.
+- **PAM-Proximal Positions:** Converts 0-based protospacer indices (`0..19`) to 1-based distance from the PAM-proximal 3' end (`20 - pos`, closest to PAM first) for both `+` and `-` strands.
+- **Filtering:** Optional `max_mismatches` threshold (`None` = no filtering).
 
 ---
 
-## Setup & Testing
+## 5. Installation & Environment Setup
 
-### 1. Local Setup
 ```bash
-pip install -r requirements.txt
-```
-*(For GPU execution, install PyTorch with CUDA support or run in a Google Colab GPU runtime.)*
+# 1. Navigate to the repository root
+cd GeneWeaver
 
-### 2. Run the Test Suite
+# 2. Install base, testing, and dashboard dependencies
+pip install -r requirements.txt
+
+# 3. Optional: install editable package + PyTorch for CUDA GPU execution
+pip install -e ".[gpu,dev,dashboard]"
+```
+*(In Google Colab with a T4 GPU runtime, PyTorch with CUDA is pre-installed; `pip install -r requirements.txt` is sufficient.)*
+
+---
+
+## 6. Running the Application & Tests
+
+### Launch the Streamlit Dashboard
+```bash
+streamlit run app.py
+```
+1. Enter a 20-nt guide sequence (e.g. `GUCGAUCGAUCGAUCGAUCA`).
+2. Select **Use sample FASTA (`data/sample.fasta`)** or upload a `.fasta` / `.fa` file.
+3. Choose **Execution Backend** (`auto`, `cpu`, or `gpu`), **Strands** (`Both`, `+`, or `-`), and optional **Max mismatches** filter.
+4. Click **Run Search** to inspect metrics, mismatch/strand distribution charts, the ranked candidate table, and **Download CSV** / **Download JSON** buttons.
+5. Switch to the **CPU vs. GPU Benchmarks** tab to run repeatable benchmarks or upload a saved Colab benchmark JSON report.
+
+### Example Python Usage & CSV/JSON Export
+```python
+from geneweaver.engine import run_fasta_search
+from geneweaver.export import export_results_to_csv, export_results_to_json
+
+out = run_fasta_search(
+    guide="GUCGAUCGAUCGAUCGAUCA",
+    fasta_path="data/sample.fasta",
+    backend="auto",
+    max_mismatches=3,
+)
+print(f"Backend={out.actual_backend}, Device={out.device}, Found={len(out.results)}")
+
+export_results_to_csv(out, "results/candidates.csv")
+export_results_to_json(out, "results/candidates.json")
+```
+
+### Run the Automated Test Suite
 ```bash
 python -m pytest -v
 ```
-* **Local environment (no CUDA GPU):** `142 passed, 1 skipped` (`test_cuda_execution_parity_with_cpu` is skipped when CUDA is unavailable).
-* **Google Colab (Tesla T4 GPU):** All tests including `test_cuda_execution_parity_with_cpu` execute against CUDA.
+- **Local CPU-only Windows environment:** `TestActualCudaExecution::test_cuda_execution_parity_with_cpu` skips automatically when CUDA is unavailable.
+- **Google Colab GPU runtime (Tesla T4):** Executes all tests including live CUDA parity.
 
 ---
 
-## Quick Usage Example
+## 7. Benchmark Methodology (`benchmark.py`)
 
-```python
-import sys
-sys.path.insert(0, "src")
-
-from geneweaver.alignment import align_fasta_cpu
-
-results = align_fasta_cpu("GUCGAUCGAUCGAUCGAUCA", "data/sample.fasta")
-for r in results:
-    print(
-        r.sequence_id.split()[0],
-        r.coordinates,
-        r.strand,
-        r.pam,
-        f"mismatches={r.mismatch_count}",
-        r.mismatch_positions,
-        f"score={r.score}",
-    )
-```
+`run_benchmark_case()` and `run_benchmark_suite()` measure repeatable performance on identical candidate sets:
+- Executes unmeasured **warm-up** runs before timing.
+- Records **median** CPU time (`time.perf_counter()`), and when CUDA is available, separates **host/device transfer time**, **CUDA compute time** (with `torch.cuda.synchronize()`), and **end-to-end GPU time** across multiple input sizes and batch sizes.
+- When CUDA is unavailable, GPU timing fields are explicitly omitted (`None`) rather than fabricated. Run `run_benchmark_suite()` in Google Colab and export via `export_benchmark_to_json()` to inspect real T4 GPU vs. CPU timings in the dashboard.
 
 ---
 
-## Upcoming Development (Weeks 3–4)
+## 8. Limitations & Future Improvements
 
-* Unified CPU/GPU backend interface
-* Candidate ranking, PAM-proximal mismatch reporting, and configurable max-mismatch filtering
-* CSV and JSON result export
-* Streamlit interactive dashboard
-* Repeatable CPU-vs-GPU performance benchmarking (e.g., *E. coli* K-12 + synthetic datasets)
+- **Limitations:**
+  - Restricted to SpCas9 (`NGG` PAM) and fixed-length 20-nt ungapped comparison (`matches - mismatches`).
+  - Does not model DNA/RNA bulges, chromatin accessibility, or biological cleavage efficiency.
+  - Local CPU-only machines cannot validate CUDA kernel speedups without an NVIDIA GPU runtime (e.g. Google Colab).
+- **Future Improvements:**
+  - Support additional Cas enzymes/PAMs (e.g., Cas12a `TTTV`).
+  - Vectorized or compiled PAM scanning for multi-megabase genomes.
+  - Optional bulge-aware gapped alignment backend.
