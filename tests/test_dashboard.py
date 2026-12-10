@@ -14,9 +14,13 @@ if str(repo_root) not in sys.path:
 from app import (
     DEFAULT_GUIDE,
     SAMPLE_FASTA_PATH,
+    compute_candidate_count_distributions,
     execute_dashboard_search,
+    format_benchmark_records_for_table,
     format_candidates_for_table,
 )
+from geneweaver.benchmark import run_benchmark_suite
+from geneweaver.engine import run_search
 
 
 class TestDashboardHelpers:
@@ -82,3 +86,36 @@ class TestDashboardHelpers:
                 use_sample_fasta=True,
                 sample_fasta_path=Path("non_existent_sample.fasta"),
             )
+
+    def test_candidate_count_distributions_and_benchmark_table_formatting(self):
+        out = execute_dashboard_search(
+            guide=DEFAULT_GUIDE,
+            use_sample_fasta=True,
+            sample_fasta_path=SAMPLE_FASTA_PATH,
+            backend="cpu",
+        )
+        dists = compute_candidate_count_distributions(out.results)
+        assert sum(dists["by_mismatch"].values()) == 4
+        assert dists["by_strand"]["+"] + dists["by_strand"]["-"] == 4
+
+        records = run_benchmark_suite(
+            guide=DEFAULT_GUIDE, input_sizes=(50,), batch_sizes=(25,), repeats=2, warmup_runs=0
+        )
+        bench_rows = format_benchmark_records_for_table(records)
+        assert len(bench_rows) == 1
+        assert bench_rows[0]["Label"] == "N=50, B=25"
+        assert bench_rows[0]["CPU Median (ms)"] >= 0.0
+
+    def test_large_input_handling_50kb_sequence(self):
+        # 50,000+ nt synthetic sequence with embedded targets
+        unit = "ACGTACGTACGTACGTACGTTGGATATCCATTTTTTTTTTTTTTTTTTTT"  # 50 nt
+        large_seq = unit * 1000  # 50,000 nt
+        out = run_search(
+            guide="ACGTACGTACGTACGTACGT",
+            sequence=large_seq,
+            sequence_id="large_50kb",
+            backend="cpu",
+            max_mismatches=0,
+        )
+        assert len(out.results) >= 1000
+        assert all(r.mismatch_count == 0 for r in out.results)
