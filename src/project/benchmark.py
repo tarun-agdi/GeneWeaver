@@ -1,32 +1,33 @@
-
-import time
+"""Reusable timing helpers for GeneWeaver benchmarks."""
 import statistics
+import time
 
 
 def benchmark_function(func, *args, repeats=5, warmup=1, **kwargs):
-    """
-    Benchmark a function and return execution statistics.
-    """
+    if repeats < 1 or warmup < 0:
+        raise ValueError("repeats must be >= 1 and warmup must be >= 0")
 
-    # Warm-up runs
     for _ in range(warmup):
         func(*args, **kwargs)
 
-    execution_times = []
-
+    timings_ms = []
     for _ in range(repeats):
-        start = time.perf_counter_ns()
-
+        started = time.perf_counter_ns()
         func(*args, **kwargs)
-
-        end = time.perf_counter_ns()
-
-        execution_times.append(end - start)
+        elapsed = time.perf_counter_ns() - started
+        timings_ms.append(elapsed / 1_000_000)
 
     return {
         "runs": repeats,
-        "average_ms": statistics.mean(execution_times) / 1_000_000,
-        "median_ms": statistics.median(execution_times) / 1_000_000,
-        "min_ms": min(execution_times) / 1_000_000,
-        "max_ms": max(execution_times) / 1_000_000,
+        "average_ms": statistics.mean(timings_ms),
+        "median_ms": statistics.median(timings_ms),
+        "min_ms": min(timings_ms),
+        "max_ms": max(timings_ms),
+        "samples_ms": timings_ms,
     }
+
+
+def calculate_speedup(cpu_ms: float, gpu_ms: float) -> float:
+    if cpu_ms < 0 or gpu_ms <= 0:
+        raise ValueError("CPU time must be >= 0 and GPU time must be > 0")
+    return cpu_ms / gpu_ms
