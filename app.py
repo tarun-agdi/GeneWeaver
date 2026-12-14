@@ -32,6 +32,9 @@ from geneweaver.models import CandidateResult
 from geneweaver.performance import PerformanceSummary, TimedSearchResult, run_timed_fasta_search
 
 SAMPLE_FASTA_PATH = Path(__file__).resolve().parent / "data" / "sample.fasta"
+SYNTHETIC_BENCH_FASTA_PATH = (
+    Path(__file__).resolve().parent / "data" / "geneweaver_synthetic_benchmark.fasta"
+)
 DEFAULT_GUIDE = "GUCGAUCGAUCGAUCGAUCA"
 
 
@@ -256,6 +259,17 @@ def format_benchmark_records_for_table(
                     if r.gpu_throughput_cps is not None
                     else None
                 ),
+                "Speedup (Compute)": (
+                    round(r.speedup_compute, 2)
+                    if r.speedup_compute is not None
+                    else None
+                ),
+                "Speedup (E2E)": (
+                    round(r.speedup_end_to_end, 2)
+                    if r.speedup_end_to_end is not None
+                    else None
+                ),
+                "Parity Verified": r.parity_verified,
                 "Notes": r.notes,
             }
         )
@@ -378,11 +392,20 @@ def main() -> None:
 
         source_choice = st.radio(
             "Reference Sequence Source",
-            options=["Use sample FASTA (data/sample.fasta)", "Upload FASTA file"],
+            options=[
+                "Use sample FASTA (data/sample.fasta)",
+                "Use synthetic benchmark FASTA (data/geneweaver_synthetic_benchmark.fasta)",
+                "Upload FASTA file",
+            ],
         )
         use_sample = source_choice.startswith("Use sample FASTA")
+        use_synth_bench = source_choice.startswith("Use synthetic benchmark")
         uploaded_file = None
-        if not use_sample:
+        selected_fasta_path = SAMPLE_FASTA_PATH
+        if use_synth_bench:
+            use_sample = True
+            selected_fasta_path = SYNTHETIC_BENCH_FASTA_PATH
+        elif not use_sample:
             uploaded_file = st.file_uploader(
                 "Upload FASTA (.fasta, .fa, .fna)",
                 type=["fasta", "fa", "fna", "txt"],
@@ -436,6 +459,7 @@ def main() -> None:
                 guide=guide_input,
                 use_sample_fasta=use_sample,
                 uploaded_bytes=uploaded_bytes,
+                sample_fasta_path=selected_fasta_path,
                 backend=backend,
                 strands=strands,
                 max_mismatches=max_mismatches,

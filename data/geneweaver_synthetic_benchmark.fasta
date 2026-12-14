@@ -1,0 +1,10 @@
+>exact_match_forward Exact 20-nt match to ACGTACGTACGTACGTACGT with AGG PAM
+ACGTACGTACGTACGTACGTAGG
+>one_mismatch_forward 1-mismatch candidate (pos 4) with TGG PAM
+ACGTTCGTACGTACGTACGTTGG
+>two_mismatch_forward 2-mismatch candidate (pos 0, 19) with CGG PAM
+TCGTACGTACGTACGTACGACGG
+>exact_match_reverse Reverse-strand exact match (CCA -> TGG PAM)
+CCAACGTACGTACGTACGTACGT
+>negative_control_no_pam Negative control lacking NGG PAM on both strands
+ATATATATATATATATATATATATATATATATATATATATATATATATA

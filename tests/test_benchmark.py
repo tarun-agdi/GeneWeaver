@@ -20,6 +20,7 @@ from geneweaver.benchmark import (
     run_benchmark_case,
     run_benchmark_suite,
 )
+from geneweaver.engine import run_fasta_search
 from geneweaver.gpu_alignment import is_cuda_available
 
 
@@ -108,3 +109,16 @@ class TestBenchmarkExecutionAndSerialization:
             run_benchmark_case(GUIDE, cands, warmup_runs=-1)
         with pytest.raises(ValueError, match="Invalid benchmark JSON"):
             load_benchmark_records_from_json('{"foo": []}')
+
+    def test_synthetic_benchmark_fasta_dataset(self):
+        fasta_path = (
+            Path(__file__).resolve().parent.parent
+            / "data"
+            / "geneweaver_synthetic_benchmark.fasta"
+        )
+        assert fasta_path.exists()
+        out = run_fasta_search(guide=GUIDE, fasta_path=fasta_path, backend="cpu")
+        assert len(out.results) == 4
+        # Ranked: 2 exact matches (+ and -), 1-mismatch, 2-mismatch; negative control skipped
+        assert [r.mismatch_count for r in out.results] == [0, 0, 1, 2]
+        assert {r.strand for r in out.results[:2]} == {"+", "-"}

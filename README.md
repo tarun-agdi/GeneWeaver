@@ -56,7 +56,8 @@ GeneWeaver/
 ├── requirements.txt                    # Runtime & dashboard dependencies
 ├── README.md                           # Project documentation
 ├── data/
-│   └── sample.fasta                    # Synthetic multi-sequence test dataset
+│   ├── sample.fasta                          # Synthetic multi-sequence test dataset
+│   └── geneweaver_synthetic_benchmark.fasta  # Benchmark FASTA (exact, 1-mm, 2-mm, rev, negative)
 ├── src/
 │   └── geneweaver/
 │       ├── __init__.py                 # Package exports
@@ -113,16 +114,22 @@ GeneWeaver/
 
 ---
 
-## 5. Installation & Environment Setup
+## 5. Installation & Environment Setup (Windows)
 
-```bash
+- **Required Python version:** Python `>= 3.9` (tested on Python `3.13.5`).
+
+```powershell
 # 1. Navigate to the repository root
 cd GeneWeaver
 
-# 2. Install base, testing, and dashboard dependencies
+# 2. Create and activate a virtual environment
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 3. Install base, testing, and dashboard dependencies
 pip install -r requirements.txt
 
-# 3. Optional: install editable package + PyTorch for CUDA GPU execution
+# 4. Optional: install editable package + PyTorch for CUDA GPU execution
 pip install -e ".[gpu,dev,dashboard]"
 ```
 *(In Google Colab with a T4 GPU runtime, PyTorch with CUDA is pre-installed; `pip install -r requirements.txt` is sufficient.)*
@@ -132,14 +139,15 @@ pip install -e ".[gpu,dev,dashboard]"
 ## 6. Running the Application & Tests
 
 ### Launch the Streamlit Dashboard
-```bash
+```powershell
 streamlit run app.py
 ```
-1. Enter a 20-nt guide sequence (e.g. `GUCGAUCGAUCGAUCGAUCA`).
-2. Select **Use sample FASTA (`data/sample.fasta`)** or upload a `.fasta` / `.fa` file.
-3. Choose **Execution Backend** (`auto`, `cpu`, or `gpu`), **Strands** (`Both`, `+`, or `-`), and optional **Max mismatches** filter.
-4. Click **Run Search** to inspect metrics, mismatch/strand distribution charts, the ranked candidate table, and **Download CSV** / **Download JSON** buttons.
-5. Switch to the **CPU vs. GPU Benchmarks** tab to run repeatable benchmarks or upload a saved Colab benchmark JSON report.
+1. Enter a 20-nt guide sequence:
+   - Use **`ACGTACGTACGTACGTACGT`** with **`data/geneweaver_synthetic_benchmark.fasta`**, or
+   - Use **`GUCGAUCGAUCGAUCGAUCA`** with **`data/sample.fasta`**, or upload your own `.fasta`/`.fa` file.
+2. Choose **Execution Backend** (`auto`, `cpu`, or `gpu`), **Strands** (`Both`, `+`, or `-`), and optional **Max mismatches** filter.
+3. Click **Run Search** to inspect metrics, mismatch/strand distribution charts, the ranked candidate table, and **Download CSV** / **Download JSON** buttons.
+4. Switch to the **CPU vs. GPU Benchmarks** tab to run repeatable benchmarks, view speedup/throughput charts, download `geneweaver_benchmarks.json`, or upload a saved Colab GPU benchmark JSON report.
 
 ### Example Python Usage & CSV/JSON Export
 ```python
@@ -147,10 +155,10 @@ from geneweaver.engine import run_fasta_search
 from geneweaver.export import export_results_to_csv, export_results_to_json
 
 out = run_fasta_search(
-    guide="GUCGAUCGAUCGAUCGAUCA",
-    fasta_path="data/sample.fasta",
+    guide="ACGTACGTACGTACGTACGT",
+    fasta_path="data/geneweaver_synthetic_benchmark.fasta",
     backend="auto",
-    max_mismatches=3,
+    max_mismatches=2,
 )
 print(f"Backend={out.actual_backend}, Device={out.device}, Found={len(out.results)}")
 
@@ -158,21 +166,41 @@ export_results_to_csv(out, "results/candidates.csv")
 export_results_to_json(out, "results/candidates.json")
 ```
 
+### Run CPU/GPU Benchmarking in Google Colab (CUDA GPU)
+1. Upload `GeneWeaver_GPU_Benchmark.ipynb` to Google Colab and select **Runtime $\rightarrow$ Change runtime type $\rightarrow$ T4 GPU**.
+2. Run all cells in order (`Runtime -> Run all`). The notebook clones the repository, verifies CUDA, checks CPU/GPU parity on `data/geneweaver_synthetic_benchmark.fasta` (`ACGTACGTACGTACGTACGT`), runs `run_benchmark_suite()` (`input_sizes=(100, 500, 2000)`, `batch_sizes=(64, 256, 1024)`, `warmup_runs=1`, `repeats=5`), displays tables/charts, and downloads `geneweaver_benchmarks.json`.
+3. Launch the local Streamlit dashboard (`streamlit run app.py`), open the **CPU vs. GPU Benchmarks** tab, and upload `geneweaver_benchmarks.json` to inspect live GPU timings, transfer overhead, throughput, and speedup charts.
+
+### Run CPU Benchmarking from CLI (Local Windows)
+```powershell
+$env:PYTHONPATH="src"; python -c "from geneweaver.benchmark import run_benchmark_suite, export_benchmark_to_json; recs = run_benchmark_suite('ACGTACGTACGTACGTACGT'); export_benchmark_to_json(recs, 'results/geneweaver_benchmarks.json'); print(f'Saved {len(recs)} benchmark records to results/geneweaver_benchmarks.json')"
+```
+
 ### Run the Automated Test Suite
-```bash
+```powershell
 python -m pytest -v
 ```
-- **Local CPU-only Windows environment:** `TestActualCudaExecution::test_cuda_execution_parity_with_cpu` skips automatically when CUDA is unavailable.
+- **Local CPU-only Windows environment:** `205 passed, 1 skipped` (`TestActualCudaExecution::test_cuda_execution_parity_with_cpu` skips automatically when CUDA is unavailable).
 - **Google Colab GPU runtime (Tesla T4):** Executes all tests including live CUDA parity.
 
 ---
 
-## 7. Benchmark Methodology (`benchmark.py`)
+## 7. Benchmark Methodology & Observed Results (`benchmark.py`)
 
-`run_benchmark_case()` and `run_benchmark_suite()` measure repeatable performance on identical candidate sets:
-- Executes unmeasured **warm-up** runs before timing.
-- Records **median** CPU time (`time.perf_counter()`), and when CUDA is available, separates **host/device transfer time**, **CUDA compute time** (with `torch.cuda.synchronize()`), and **end-to-end GPU time** across multiple input sizes and batch sizes.
-- When CUDA is unavailable, GPU timing fields are explicitly omitted (`None`) rather than fabricated. Run `run_benchmark_suite()` in Google Colab and export via `export_benchmark_to_json()` to inspect real T4 GPU vs. CPU timings in the dashboard.
+`run_benchmark_case()` and `run_benchmark_suite()` measure repeatable performance on identical synthetic candidate sets:
+- Executes unmeasured **warm-up** runs (`warmup_runs=1`) before timing.
+- Records **median** CPU time (`time.perf_counter()`), and when CUDA is available, separates **host/device transfer time**, **CUDA compute time** (with `torch.cuda.synchronize()`), **end-to-end GPU time**, and computes `Speedup = CPU median / GPU median` alongside CPU/GPU parity verification.
+- When CUDA is unavailable, GPU timing and speedup fields are explicitly omitted (`None`) rather than fabricated.
+
+**Observed Local CPU Baseline (Windows, Python 3.13.5, `repeats=5`, `warmup_runs=1`, `gpu_available=False`):**
+
+| Input Size (Candidates) | Batch Size | CPU Median (ms) | CPU Throughput (cand/s) | GPU Timings / Speedup |
+| :-: | :-: | :-: | :-: | :-: |
+| 100 | 64 | 1.392 | 71,828.8 | N/A (CUDA unavailable locally) |
+| 500 | 256 | 5.372 | 93,070.0 | N/A (CUDA unavailable locally) |
+| 2000 | 256 | 14.378 | 139,103.3 | N/A (CUDA unavailable locally) |
+
+*(Run `run_benchmark_suite()` in Google Colab T4 and upload `geneweaver_benchmarks.json` in the dashboard to compare live CUDA transfer/compute times and speedup.)*
 
 ---
 

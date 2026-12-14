@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 from geneweaver.alignment import DEFAULT_GUIDE_LENGTH, align_candidates_cpu, validate_guide_sequence
 from geneweaver.gpu_alignment import (
     _encode_sequence,
+    align_candidates_gpu,
     is_cuda_available,
     is_torch_available,
 )
@@ -55,6 +56,9 @@ class BenchmarkRecord:
     gpu_transfer_median_seconds: Optional[float]
     gpu_end_to_end_median_seconds: Optional[float]
     gpu_throughput_cps: Optional[float]
+    speedup_compute: Optional[float]
+    speedup_end_to_end: Optional[float]
+    parity_verified: bool
     notes: str
 
     def to_dict(self) -> Dict[str, Any]:
@@ -196,7 +200,18 @@ def run_benchmark_case(
         gpu_cp_med = statistics.median(compute_times)
         gpu_e2e_med = statistics.median(e2e_times)
         gpu_cps = (input_size / gpu_e2e_med) if gpu_e2e_med > 0.0 else None
-        notes = "Measured on CUDA GPU with torch.cuda.synchronize()."
+        speedup_cp = (cpu_median / gpu_cp_med) if gpu_cp_med > 0.0 else None
+        speedup_e2e = (cpu_median / gpu_e2e_med) if gpu_e2e_med > 0.0 else None
+
+        cpu_out = align_candidates_cpu(norm_guide, cand_list)
+        gpu_out = align_candidates_gpu(
+            norm_guide, cand_list, batch_size=batch_size, device="cuda", allow_cpu_fallback=False
+        )
+        parity_ok = cpu_out == gpu_out
+        if not parity_ok:
+            raise RuntimeError("CPU and CUDA GPU outputs diverged during benchmark parity check.")
+
+        notes = "Measured on CUDA GPU with torch.cuda.synchronize(); CPU/GPU parity verified."
         return BenchmarkRecord(
             input_size=input_size,
             batch_size=batch_size,
@@ -210,6 +225,9 @@ def run_benchmark_case(
             gpu_transfer_median_seconds=gpu_tr_med,
             gpu_end_to_end_median_seconds=gpu_e2e_med,
             gpu_throughput_cps=gpu_cps,
+            speedup_compute=speedup_cp,
+            speedup_end_to_end=speedup_e2e,
+            parity_verified=parity_ok,
             notes=notes,
         )
 
@@ -231,6 +249,9 @@ def run_benchmark_case(
         gpu_transfer_median_seconds=None,
         gpu_end_to_end_median_seconds=None,
         gpu_throughput_cps=None,
+        speedup_compute=None,
+        speedup_end_to_end=None,
+        parity_verified=False,
         notes=notes,
     )
 
@@ -288,4 +309,10 @@ def load_benchmark_records_from_json(json_text: str) -> List[BenchmarkRecord]:
     data = json.loads(json_text)
     if not isinstance(data, dict) or "benchmarks" not in data:
         raise ValueError("Invalid benchmark JSON format: missing 'benchmarks' key.")
-    return [BenchmarkRecord(**item) for item in data["benchmarks"]]
+    records: List[BenchmarkRecord] = []
+    for item in data["benchmarks"]:
+        item.setdefault("speedup_compute", None)
+        item.setdefault("speedup_end_to_end", None)
+        item.setdefault("parity_verified", False)
+        records.append(BenchmarkRecord(**item))
+    return records
