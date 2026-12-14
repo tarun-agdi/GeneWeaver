@@ -1,0 +1,35 @@
+
+from distributed import Client
+
+from src.project.distributed_pipeline import (
+    run_distributed_gpu_pipeline,
+)
+
+client = Client("tcp://127.0.0.1:8786")
+
+try:
+    print("Connected workers:", len(client.scheduler_info()["workers"]))
+
+    results = run_distributed_gpu_pipeline(
+        client=client,
+        fasta_path="data/sample.fasta",
+        guide_rna="ACGTACGTACGTACGTACGT",
+        chunk_size=100_000,
+        overlap=22,
+        max_in_flight=4,
+        gpu_resource="GPU",
+    )
+
+    print(f"\nTotal off-targets: {len(results)}")
+
+    for result in results[:20]:
+        print(
+            result.sequence_id,
+            result.position,
+            result.strand,
+            result.mismatches,
+            result.score,
+        )
+
+finally:
+    client.close()

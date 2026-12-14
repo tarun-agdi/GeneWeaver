@@ -3,3 +3,4 @@ biopython>=1.81
 numba>=0.58
 textual>=0.50
 pytest>=7.4
+dask[distributed]>=2024.1.0
