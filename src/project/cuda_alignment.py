@@ -1,6 +1,6 @@
 """CUDA mismatch-counting engine with bounded explicit device allocations."""
-import numpy as np
-from .pam_alignment import OffTarget
+from .pam_alignment import OffTarget, find_mismatch_positions
+from .scoring import calculate_risk_score, classify_risk
 
 try:
     from numba import cuda
@@ -75,44 +75,54 @@ def align_candidates_cuda(
     threads_per_block = 128
 
     try:
-        for start in range(0, len(candidates), effective_batch_size):
-            batch = candidates[start : start + effective_batch_size]
-            n = len(batch)
-            encoded = np.frombuffer(
-                "".join(c.protospacer.upper() for c in batch).encode("ascii"),
-                dtype=np.uint8,
-            ).reshape(n, guide_length).copy()
+            for start in range(0, len(candidates), effective_batch_size):
+                batch = candidates[start : start + effective_batch_size]
+                n = len(batch)
+                encoded = np.frombuffer(
+                    "".join(c.protospacer.upper() for c in batch).encode("ascii"),
+                    dtype=np.uint8,
+                ).reshape(n, guide_length).copy()
 
-            device_targets = cuda.to_device(encoded)
-            device_results = cuda.device_array(n, dtype=np.int32)
-            blocks = (n + threads_per_block - 1) // threads_per_block
-            mismatch_kernel[blocks, threads_per_block](
-                device_targets, device_guide, device_results, n, guide_length
-            )
-            mismatch_counts = device_results.copy_to_host()
+                device_targets = cuda.to_device(encoded)
+                device_results = cuda.device_array(n, dtype=np.int32)
+                blocks = (n + threads_per_block - 1) // threads_per_block
+                mismatch_kernel[blocks, threads_per_block](
+                    device_targets, device_guide, device_results, n, guide_length
+                )
+                mismatch_counts = device_results.copy_to_host()
 
-            # Build CPU result objects only after the device result copy completes.
-            for candidate, mismatch_count in zip(batch, mismatch_counts):
-                mismatches = int(mismatch_count)
-                if mismatches <= max_mismatches:
-                    score = (1 - mismatches / guide_length) * 100
-                    results_out.append(
-                        OffTarget(
-                            sequence_id=candidate.sequence_id,
-                            position=candidate.position,
-                            strand=candidate.strand,
-                            protospacer=candidate.protospacer.upper(),
-                            pam=candidate.pam,
-                            mismatches=mismatches,
-                            score=round(score, 2),
-                        )
-                    )
+                # Build CPU result objects only after the device result copy completes.
+                for candidate, mismatch_count in zip(batch, mismatch_counts):
+                    mismatches = int(mismatch_count)
 
-            del device_targets, device_results, encoded
-    finally:
-        del device_guide, guide_array
+                if mismatches > max_mismatches:
+                    continue
 
-    return sorted(
-        results_out,
-        key=lambda item: (item.mismatches, item.sequence_id, item.position),
+                mismatch_positions = find_mismatch_positions(
+                    guide,
+                    candidate.protospacer,
     )
+
+                similarity = (
+                    1 - mismatches / guide_length
+                ) * 100
+
+                risk = calculate_risk_score(
+                candidate.pam,
+                list(mismatch_positions),
+            )
+
+            results_out.append(
+                OffTarget(
+                    sequence_id=candidate.sequence_id,
+                    position=candidate.position,
+                    strand=candidate.strand,
+                    protospacer=candidate.protospacer.upper(),
+                    pam=candidate.pam,
+                    mismatches=mismatches,
+                    score=round(similarity, 2),
+                    mismatch_positions=mismatch_positions,
+                    risk_score=risk,
+                    risk_level=classify_risk(risk),
+                )
+            )
